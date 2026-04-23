@@ -100,13 +100,12 @@ class _AppHomeState extends ConsumerState<_AppHome> {
           await _restorePlayerJoin();
           break;
         default:
-          await SessionService.clear();
-          if (mounted) setState(() => _checking = false);
+          await _restoreHostSetup();
       }
     } catch (e) {
-      debugPrint('[SessionRestore] Error: $e');
-      await SessionService.clear();
-      if (mounted) setState(() => _checking = false);
+      debugPrint('[SessionRestore] Error: $e — falling back to host setup');
+      await SessionService.save(const GameSession(screen: 'host_setup'));
+      if (mounted) await _restoreHostSetup();
     }
   }
 
@@ -153,7 +152,6 @@ class _AppHomeState extends ConsumerState<_AppHome> {
       }
     }
 
-    // New game without code or game not found — show GameSetupScreen with name only
     if (session.gameName != null && session.gameName!.isNotEmpty) {
       if (!mounted) return;
       Navigator.pushReplacement(
@@ -165,9 +163,7 @@ class _AppHomeState extends ConsumerState<_AppHome> {
       return;
     }
 
-    // Fallback
-    await SessionService.clear();
-    if (mounted) setState(() => _checking = false);
+    await _restoreHostSetup();
   }
 
   // ─── TeamCountScreen ───────────────────────────────────────────────────────
@@ -175,8 +171,7 @@ class _AppHomeState extends ConsumerState<_AppHome> {
   Future<void> _restoreTeamCount(GameSession session) async {
     final code = session.gameCode;
     if (code == null) {
-      await SessionService.clear();
-      if (mounted) setState(() => _checking = false);
+      await _restoreHostSetup();
       return;
     }
 
@@ -191,8 +186,7 @@ class _AppHomeState extends ConsumerState<_AppHome> {
         ),
       );
     } catch (_) {
-      await SessionService.clear();
-      if (mounted) setState(() => _checking = false);
+      await _restoreHostSetup();
     } finally {
       api.close();
     }
@@ -203,8 +197,7 @@ class _AppHomeState extends ConsumerState<_AppHome> {
   Future<void> _restoreHostLobby(GameSession session) async {
     final code = session.gameCode;
     if (code == null) {
-      await SessionService.clear();
-      if (mounted) setState(() => _checking = false);
+      await _restoreHostSetup();
       return;
     }
 
@@ -227,8 +220,7 @@ class _AppHomeState extends ConsumerState<_AppHome> {
         ),
       );
     } catch (_) {
-      await SessionService.clear();
-      if (mounted) setState(() => _checking = false);
+      await _restoreHostSetup();
     } finally {
       api.close();
     }
@@ -249,9 +241,8 @@ class _AppHomeState extends ConsumerState<_AppHome> {
       final result = await api.fetchGame(code);
 
       if (result.status == 'finished' || result.status == 'setup') {
-        debugPrint('[SessionRestore] Game status=${result.status}, clearing');
-        await SessionService.clear();
-        if (mounted) setState(() => _checking = false);
+        debugPrint('[SessionRestore] Game status=${result.status}, going to host setup');
+        await _restoreHostSetup();
         return;
       }
 
@@ -289,8 +280,7 @@ class _AppHomeState extends ConsumerState<_AppHome> {
       );
 
       if (ack == null || !mounted) {
-        await SessionService.clear();
-        if (mounted) setState(() => _checking = false);
+        await _restoreHostSetup();
         return;
       }
 
@@ -356,8 +346,7 @@ class _AppHomeState extends ConsumerState<_AppHome> {
       );
     } catch (e) {
       debugPrint('[SessionRestore] LiveGame error: $e');
-      await SessionService.clear();
-      if (mounted) setState(() => _checking = false);
+      await _restoreHostSetup();
     } finally {
       api.close();
     }

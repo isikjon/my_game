@@ -264,6 +264,20 @@ class _HostSetupScreenState extends State<HostSetupScreen> {
                           ),
                         ),
                       ),
+                      Expanded(
+                        child: RepaintBoundary(
+                          child: _TeamsSection(
+                            sectionHeight: sectionHeight,
+                            teams: _teams,
+                            selectionMode: _teamsSelectionMode,
+                            selectedIndices: _selectedTeamIndices,
+                            onAddTeam: _addTeam,
+                            onToggleSelectionMode: _toggleTeamsSelectionMode,
+                            onToggleSelection: _toggleTeamSelection,
+                            onDeleteSelected: _deleteSelectedTeams,
+                          ),
+                        ),
+                      ),
                     ],
                   );
                 },

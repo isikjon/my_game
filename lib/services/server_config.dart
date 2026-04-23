@@ -2,7 +2,7 @@
 class ServerConfig {
   ServerConfig._();
 
-  static const String baseUrl = 'https://kwork.wazir.kg';
+  static const String baseUrl = 'http://159.194.220.7';
 
   static Uri uri(String path) {
     final p = path.startsWith('/') ? path : '/$path';
