@@ -3,6 +3,7 @@ import '../services/session_service.dart';
 import '../widgets/pressable.dart';
 import 'host_setup_screen.dart';
 import 'player_join_screen.dart';
+import 'privacy_policy_screen.dart';
 
 const _hostCode = '1111';
 
@@ -204,7 +205,7 @@ class ModeSelectionScreen extends StatelessWidget {
       body: Container(
         decoration: const BoxDecoration(
           image: DecorationImage(
-            image: AssetImage('assets/images/bg.png'),
+            image: AssetImage('assets/images/bg.webp'),
             fit: BoxFit.cover,
           ),
         ),
@@ -217,14 +218,14 @@ class ModeSelectionScreen extends StatelessWidget {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Image.asset(
-                      'assets/branding/app_icon.png',
+                      'assets/branding/app_icon.webp',
                       width: 140,
                       height: 140,
                       fit: BoxFit.contain,
                     ),
                     const SizedBox(height: 28),
                     const Text(
-                      'Викторина',
+                      'Своя Игра',
                       style: TextStyle(
                         color: Color(0xFF3A1800),
                         fontSize: 42,
@@ -261,6 +262,19 @@ class ModeSelectionScreen extends StatelessWidget {
                           ),
                         ],
                       ),
+                    ),
+                    const SizedBox(height: 20),
+                    TextButton(
+                      onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => const PrivacyPolicyScreen(),
+                        ),
+                      ),
+                      style: TextButton.styleFrom(
+                        foregroundColor: const Color(0xFF3A1800),
+                      ),
+                      child: const Text('Политика конфиденциальности'),
                     ),
                   ],
                 ),

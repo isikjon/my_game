@@ -1,0 +1,87 @@
+server {
+    listen 80;
+    server_name your-domain.example;
+    access_log /var/log/nginx/svoya-igra.access.log main;
+    error_log /var/log/nginx/svoya-igra.error.log warn;
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl http2;
+    server_name your-domain.example;
+    access_log /var/log/nginx/svoya-igra.access.log main;
+    error_log /var/log/nginx/svoya-igra.error.log warn;
+
+    root /var/www/svoya-igra/web;
+    index index.html;
+
+    # Сжатие JS и WASM. Без него первая загрузка весит около 10 МБ, с ним около 4 МБ.
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 256;
+    gzip_comp_level 6;
+    gzip_types application/javascript application/wasm application/json application/manifest+json text/css text/plain image/svg+xml;
+
+    # Brotli отдаёт готовые файлы *.br (создаёт сборка, см. DEPLOYMENT.md).
+    # Нужны модули libnginx-mod-http-brotli-filter и libnginx-mod-http-brotli-static.
+    brotli_static on;
+    # application/octet-stream нужен для шрифтов .ttf (nginx не знает этот тип по умолчанию).
+    brotli_types application/javascript application/wasm application/json application/manifest+json text/css text/plain image/svg+xml application/octet-stream;
+
+    ssl_certificate /etc/letsencrypt/live/your-domain.example/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/your-domain.example/privkey.pem;
+
+    location = /health {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location ^~ /socket.io/ {
+        proxy_pass http://127.0.0.1:3000;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+        proxy_send_timeout 3600s;
+    }
+
+    location = /index.html {
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+    }
+
+    location = /main.dart.mjs {
+        default_type application/javascript;
+        add_header Cache-Control "no-cache";
+        try_files $uri =404;
+    }
+
+    location / {
+        add_header Cache-Control "no-cache";
+        try_files $uri $uri/ /index.html;
+    }
+}

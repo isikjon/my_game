@@ -3,9 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/game_state.dart';
-import '../services/game_api_service.dart';
 import '../services/session_service.dart';
 import '../state/providers.dart';
+import '../state/socket_service.dart';
 import 'scoreboard_screen.dart';
 
 /// Single screen that drives all game phases via Riverpod GameState.
@@ -18,31 +18,47 @@ class LiveGameScreen extends ConsumerStatefulWidget {
   ConsumerState<LiveGameScreen> createState() => _LiveGameScreenState();
 }
 
-class _LiveGameScreenState extends ConsumerState<LiveGameScreen> {
+class _LiveGameScreenState extends ConsumerState<LiveGameScreen>
+    with WidgetsBindingObserver {
   static const List<int> _scores = [500, 1000, 1500, 2000, 2500];
 
   String? _pendingCell;
   bool _actionLock = false;
   bool _connected = true;
+  bool _showingScoreboard = false;
   StreamSubscription<bool>? _connSub;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final socket = ref.read(socketServiceProvider);
       setState(() => _connected = socket.isConnected);
       _connSub = socket.connectionStream.listen((connected) {
-        if (mounted) setState(() => _connected = connected);
+        if (!mounted) return;
+        setState(() {
+          _connected = connected;
+          _pendingCell = null;
+          _actionLock = false;
+        });
       });
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _connSub?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(socketServiceProvider).refreshState();
+    }
   }
 
   @override
@@ -56,7 +72,8 @@ class _LiveGameScreenState extends ConsumerState<LiveGameScreen> {
       });
     }
 
-    if (game.phase == GamePhase.gameOver) {
+    if (game.phase == GamePhase.gameOver && !_showingScoreboard) {
+      _showingScoreboard = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         SessionService.clear();
@@ -77,7 +94,7 @@ class _LiveGameScreenState extends ConsumerState<LiveGameScreen> {
       body: Container(
         decoration: const BoxDecoration(
           image: DecorationImage(
-            image: AssetImage('assets/images/bg.png'),
+            image: AssetImage('assets/images/bg.webp'),
             fit: BoxFit.cover,
           ),
         ),
@@ -98,10 +115,7 @@ class _LiveGameScreenState extends ConsumerState<LiveGameScreen> {
               if (game.phase == GamePhase.question &&
                   game.activeQuestion?.type == 'cat' &&
                   !game.catRevealed)
-                _CatOverlay(
-                  game: game,
-                  onRevealQuestion: _onRevealCatQuestion,
-                ),
+                _CatOverlay(game: game, onRevealQuestion: _onRevealCatQuestion),
 
               if (game.phase == GamePhase.question &&
                   (game.activeQuestion?.type != 'cat' || game.catRevealed))
@@ -132,8 +146,11 @@ class _LiveGameScreenState extends ConsumerState<LiveGameScreen> {
                             color: const Color(0xFF863C15),
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          child: const Icon(Icons.arrow_back,
-                              color: Colors.white, size: 24),
+                          child: const Icon(
+                            Icons.arrow_back,
+                            color: Colors.white,
+                            size: 24,
+                          ),
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -145,8 +162,11 @@ class _LiveGameScreenState extends ConsumerState<LiveGameScreen> {
                             color: const Color(0xFF863C15),
                             borderRadius: BorderRadius.circular(12),
                           ),
-                          child: const Icon(Icons.stop_circle_outlined,
-                              color: Colors.white, size: 24),
+                          child: const Icon(
+                            Icons.stop_circle_outlined,
+                            color: Colors.white,
+                            size: 24,
+                          ),
                         ),
                       ),
                     ],
@@ -162,7 +182,9 @@ class _LiveGameScreenState extends ConsumerState<LiveGameScreen> {
                   child: Center(
                     child: Container(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 10),
+                        horizontal: 20,
+                        vertical: 10,
+                      ),
                       decoration: BoxDecoration(
                         color: const Color(0xFFD94F00),
                         borderRadius: BorderRadius.circular(50),
@@ -215,7 +237,8 @@ class _LiveGameScreenState extends ConsumerState<LiveGameScreen> {
         backgroundColor: const Color(0xFFFFF1E4),
         title: const Text('Подвести итоги?'),
         content: const Text(
-            'Вы уверены, что хотите завершить игру и подвести итоги?'),
+          'Вы уверены, что хотите завершить игру и подвести итоги?',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -223,7 +246,8 @@ class _LiveGameScreenState extends ConsumerState<LiveGameScreen> {
           ),
           FilledButton(
             style: FilledButton.styleFrom(
-                backgroundColor: const Color(0xFFFA8723)),
+              backgroundColor: const Color(0xFFFA8723),
+            ),
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Подвести итоги'),
           ),
@@ -231,86 +255,101 @@ class _LiveGameScreenState extends ConsumerState<LiveGameScreen> {
       ),
     );
     if (confirm == true && mounted) {
-      SessionService.clear();
-      final socket = ref.read(socketServiceProvider);
-      socket.endGame(widget.gameCode);
-      final api = GameApiService();
-      try {
-        await api.deleteGame(widget.gameCode);
-      } catch (_) {}
-      api.close();
+      _runHostAction((socket, ack) {
+        socket.endGame(
+          widget.gameCode,
+          ack: (response) {
+            if (response['error'] == null) SessionService.clear();
+            ack(response);
+          },
+        );
+      });
     }
   }
 
   // ─── Host actions with debounce ───────────────────────────────────────────
 
-  void _onHostSelectQuestion(int roundIdx, int topicIdx, int scoreIdx) {
-    if (_actionLock || _pendingCell != null) return;
+  Future<bool> _runHostAction(
+    void Function(SocketService socket, AckHandler ack) action, {
+    String? pendingCell,
+  }) {
+    if (_actionLock) return Future.value(false);
+    if (!_connected) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Восстанавливаем связь. Повторите действие после подключения.',
+          ),
+        ),
+      );
+      return Future.value(false);
+    }
     _actionLock = true;
-    setState(() => _pendingCell = '$roundIdx-$topicIdx-$scoreIdx');
-
+    final result = Completer<bool>();
+    if (pendingCell != null) setState(() => _pendingCell = pendingCell);
     final socket = ref.read(socketServiceProvider);
-    socket.selectQuestion(
-      code: widget.gameCode,
-      roundIdx: roundIdx,
-      topicIdx: topicIdx,
-      scoreIdx: scoreIdx,
-    );
-
-    Future.delayed(const Duration(milliseconds: 500), () {
-      _actionLock = false;
+    action(socket, (ack) {
+      if (!mounted) {
+        result.complete(false);
+        return;
+      }
+      final error = ack['error'];
+      setState(() {
+        _actionLock = false;
+        if (error != null) _pendingCell = null;
+      });
+      if (error != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Не удалось выполнить действие: $error')),
+        );
+        socket.refreshState();
+      }
+      result.complete(error == null);
     });
+    return result.future;
+  }
+
+  void _onHostSelectQuestion(int roundIdx, int topicIdx, int scoreIdx) {
+    if (_pendingCell != null) return;
+    _runHostAction(
+      (socket, ack) => socket.selectQuestion(
+        code: widget.gameCode,
+        roundIdx: roundIdx,
+        topicIdx: topicIdx,
+        scoreIdx: scoreIdx,
+        ack: ack,
+      ),
+      pendingCell: '$roundIdx-$topicIdx-$scoreIdx',
+    );
   }
 
   void _onReveal() {
-    if (_actionLock) return;
-    _actionLock = true;
-    final socket = ref.read(socketServiceProvider);
-    socket.revealAnswer(widget.gameCode);
-    Future.delayed(const Duration(milliseconds: 500), () {
-      _actionLock = false;
-    });
+    _runHostAction(
+      (socket, ack) => socket.revealAnswer(widget.gameCode, ack: ack),
+    );
   }
 
   void _onAssignScore(int teamId) {
-    if (_actionLock) return;
-    _actionLock = true;
-    final socket = ref.read(socketServiceProvider);
-    socket.assignScore(code: widget.gameCode, teamId: teamId);
-    Future.delayed(const Duration(milliseconds: 500), () {
-      _actionLock = false;
-    });
+    _runHostAction(
+      (socket, ack) =>
+          socket.assignScore(code: widget.gameCode, teamId: teamId, ack: ack),
+    );
   }
 
-  void _onSkip() {
-    if (_actionLock) return;
-    _actionLock = true;
-    final socket = ref.read(socketServiceProvider);
-    socket.skipQuestion(widget.gameCode);
-    Future.delayed(const Duration(milliseconds: 500), () {
-      _actionLock = false;
-    });
-  }
+  Future<bool> _onSkip() => _runHostAction(
+    (socket, ack) => socket.skipQuestion(widget.gameCode, ack: ack),
+  );
 
   void _onRevealCatQuestion() {
-    if (_actionLock) return;
-    _actionLock = true;
-    final socket = ref.read(socketServiceProvider);
-    socket.revealCatQuestion(widget.gameCode);
-    Future.delayed(const Duration(milliseconds: 500), () {
-      _actionLock = false;
-    });
+    _runHostAction(
+      (socket, ack) => socket.revealCatQuestion(widget.gameCode, ack: ack),
+    );
   }
 
-  void _onPenalizeTeam(int teamId) {
-    if (_actionLock) return;
-    _actionLock = true;
-    final socket = ref.read(socketServiceProvider);
-    socket.penalizeTeam(code: widget.gameCode, teamId: teamId);
-    Future.delayed(const Duration(milliseconds: 500), () {
-      _actionLock = false;
-    });
-  }
+  Future<bool> _onPenalizeTeam(int teamId) => _runHostAction(
+    (socket, ack) =>
+        socket.penalizeTeam(code: widget.gameCode, teamId: teamId, ack: ack),
+  );
 }
 
 // ─── Board Layer ─────────────────────────────────────────────────────────────
@@ -334,15 +373,15 @@ class _BoardLayer extends StatelessWidget {
   Widget build(BuildContext context) {
     if (game.rounds.isEmpty) return const SizedBox.shrink();
 
-    final round = game.rounds[game.currentRound.clamp(0, game.rounds.length - 1)];
+    final round =
+        game.rounds[game.currentRound.clamp(0, game.rounds.length - 1)];
     final topics = round.topics;
 
     return LayoutBuilder(
       builder: (context, constraints) {
         return Column(
           children: [
-            if (game.rounds.length > 1)
-              _RoundTabs(game: game),
+            if (game.rounds.length > 1) _RoundTabs(game: game),
 
             Expanded(
               child: FittedBox(
@@ -352,7 +391,8 @@ class _BoardLayer extends StatelessWidget {
                   children: List.generate(topics.length, (ti) {
                     return Padding(
                       padding: EdgeInsets.only(
-                          bottom: ti < topics.length - 1 ? 14 : 0),
+                        bottom: ti < topics.length - 1 ? 14 : 0,
+                      ),
                       child: _TopicRow(
                         topicName: topics[ti].name,
                         scores: scores,
@@ -371,7 +411,10 @@ class _BoardLayer extends StatelessWidget {
 
             if (game.isHost && onEndGame != null)
               Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 6),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 40,
+                  vertical: 6,
+                ),
                 child: _Pressable(
                   onTap: onEndGame,
                   child: Container(
@@ -420,11 +463,18 @@ class _RoundTabs extends ConsumerWidget {
           children: List.generate(game.rounds.length, (ri) {
             final selected = ri == game.currentRound;
             return Padding(
-              padding: EdgeInsets.only(right: ri < game.rounds.length - 1 ? 10 : 0),
+              padding: EdgeInsets.only(
+                right: ri < game.rounds.length - 1 ? 10 : 0,
+              ),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 22,
+                  vertical: 10,
+                ),
                 decoration: BoxDecoration(
-                  color: selected ? const Color(0xFF863C15) : Colors.transparent,
+                  color: selected
+                      ? const Color(0xFF863C15)
+                      : Colors.transparent,
                   border: selected
                       ? null
                       : Border.all(color: const Color(0xFF863C15), width: 2),
@@ -442,38 +492,6 @@ class _RoundTabs extends ConsumerWidget {
             );
           }),
         ),
-      ),
-    );
-  }
-}
-
-class _ScoreHeader extends StatelessWidget {
-  final List<int> scores;
-
-  const _ScoreHeader({required this.scores});
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 6),
-      child: Row(
-        children: [
-          const SizedBox(width: 200),
-          ...scores.map(
-            (s) => Expanded(
-              child: Center(
-                child: Text(
-                  s.toString(),
-                  style: const TextStyle(
-                    color: Color(0xFF3A1800),
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
       ),
     );
   }
@@ -558,7 +576,8 @@ class _TopicRow extends StatelessWidget {
         ...List.generate(scores.length, (si) {
           final used = _isUsed(si);
           final isPending = pendingCell == '$roundIdx-$topicIdx-$si';
-          final canTap = !used && !isPending && pendingCell == null && onCellTap != null;
+          final canTap =
+              !used && !isPending && pendingCell == null && onCellTap != null;
           return Padding(
             padding: EdgeInsets.only(right: si < scores.length - 1 ? 12 : 0),
             child: _Pressable(
@@ -571,8 +590,8 @@ class _TopicRow extends StatelessWidget {
                   color: isPending
                       ? const Color(0xFFA35A33)
                       : used
-                          ? const Color(0xFFD4B89A).withValues(alpha: 0.5)
-                          : const Color(0xFF863C15),
+                      ? const Color(0xFFD4B89A).withValues(alpha: 0.5)
+                      : const Color(0xFF863C15),
                   borderRadius: BorderRadius.circular(18),
                 ),
                 alignment: Alignment.center,
@@ -717,11 +736,7 @@ class _CatOverlay extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(
-                  Icons.pets,
-                  size: 72,
-                  color: Color(0xFF863C15),
-                ),
+                const Icon(Icons.pets, size: 72, color: Color(0xFF863C15)),
                 const SizedBox(height: 20),
                 const Text(
                   'Кот в мешке!',
@@ -798,7 +813,9 @@ class _QuestionOverlay extends StatelessWidget {
                 if (aq.type == 'bonus') ...[
                   Container(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 20, vertical: 8),
+                      horizontal: 20,
+                      vertical: 8,
+                    ),
                     decoration: BoxDecoration(
                       color: const Color(0xFFFA8723),
                       borderRadius: BorderRadius.circular(50),
@@ -824,7 +841,9 @@ class _QuestionOverlay extends StatelessWidget {
                 // Score badge
                 Container(
                   padding: const EdgeInsets.symmetric(
-                      horizontal: 20, vertical: 8),
+                    horizontal: 20,
+                    vertical: 8,
+                  ),
                   decoration: BoxDecoration(
                     color: const Color(0xFF863C15),
                     borderRadius: BorderRadius.circular(50),
@@ -857,10 +876,7 @@ class _QuestionOverlay extends StatelessWidget {
                 const SizedBox(height: 24),
                 // Host-only reveal button
                 if (game.isHost)
-                  _ActionButton(
-                    label: 'Раскрыть ответ',
-                    onTap: onReveal,
-                  )
+                  _ActionButton(label: 'Раскрыть ответ', onTap: onReveal)
                 else
                   const Text(
                     'Ожидайте…',
@@ -913,8 +929,8 @@ class _TimerDisplay extends StatelessWidget {
 class _ResultOverlay extends StatefulWidget {
   final GameState game;
   final void Function(int teamId) onAssignScore;
-  final VoidCallback onSkip;
-  final void Function(int teamId) onPenalizeTeam;
+  final Future<bool> Function() onSkip;
+  final Future<bool> Function(int teamId) onPenalizeTeam;
 
   const _ResultOverlay({
     required this.game,
@@ -931,33 +947,68 @@ class _ResultOverlayState extends State<_ResultOverlay> {
   int _currentTeamIndex = 0;
   final Set<int> _penalizedTeamIds = {};
   bool _finished = false;
+  bool _waitingForPenalty = false;
+  bool _closingQuestion = false;
+  bool _closeFailed = false;
 
   void _onCorrect(int teamId) {
+    if (_waitingForPenalty || _closingQuestion || _closeFailed || _finished) {
+      return;
+    }
     widget.onAssignScore(teamId);
   }
 
-  void _onWrong(int teamId) {
+  Future<void> _onWrong(int teamId) async {
+    if (_waitingForPenalty ||
+        _closingQuestion ||
+        _closeFailed ||
+        _finished ||
+        _penalizedTeamIds.contains(teamId)) {
+      return;
+    }
+    setState(() => _waitingForPenalty = true);
+    final success = await widget.onPenalizeTeam(teamId);
+    if (!mounted) return;
+    setState(() => _waitingForPenalty = false);
+    if (!success) return;
     _penalizedTeamIds.add(teamId);
-    widget.onPenalizeTeam(teamId);
     _advanceToNext();
   }
 
   void _onDidNotAnswer() {
+    if (_waitingForPenalty || _closingQuestion || _closeFailed || _finished) {
+      return;
+    }
     _advanceToNext();
   }
 
   void _advanceToNext() {
     final nextIdx = _currentTeamIndex + 1;
     if (nextIdx >= widget.game.teams.length) {
-      setState(() => _finished = true);
-      widget.onSkip();
+      _finishQuestion();
     } else {
       setState(() => _currentTeamIndex = nextIdx);
     }
   }
 
   void _skipAll() {
-    widget.onSkip();
+    if (_waitingForPenalty || _closingQuestion || _finished) return;
+    _finishQuestion();
+  }
+
+  Future<void> _finishQuestion() async {
+    if (_closingQuestion) return;
+    setState(() {
+      _closingQuestion = true;
+      _closeFailed = false;
+    });
+    final success = await widget.onSkip();
+    if (!mounted) return;
+    setState(() {
+      _closingQuestion = false;
+      _finished = success;
+      _closeFailed = !success;
+    });
   }
 
   @override
@@ -1024,7 +1075,27 @@ class _ResultOverlayState extends State<_ResultOverlay> {
 
                   const SizedBox(height: 24),
 
-                  if (widget.game.isHost && !_finished) ...[
+                  if (_waitingForPenalty || _closingQuestion) ...[
+                    const LinearProgressIndicator(color: Color(0xFFFA8723)),
+                    const SizedBox(height: 12),
+                    Text(
+                      _closingQuestion
+                          ? 'Завершаем вопрос…'
+                          : 'Сохраняем счёт…',
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+
+                  if (_closeFailed)
+                    TextButton(
+                      onPressed: _finishQuestion,
+                      child: const Text('Повторить завершение вопроса'),
+                    ),
+
+                  if (widget.game.isHost &&
+                      !_finished &&
+                      !_closingQuestion &&
+                      !_closeFailed) ...[
                     if (_currentTeamIndex < teams.length) ...[
                       Text(
                         'Отвечает: ${teams[_currentTeamIndex].name}',
@@ -1052,7 +1123,9 @@ class _ResultOverlayState extends State<_ResultOverlay> {
                                 _onCorrect(teams[_currentTeamIndex].id),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 20, vertical: 12),
+                                horizontal: 20,
+                                vertical: 12,
+                              ),
                               decoration: BoxDecoration(
                                 color: const Color(0xFF2E7D32),
                                 borderRadius: BorderRadius.circular(50),
@@ -1069,11 +1142,12 @@ class _ResultOverlayState extends State<_ResultOverlay> {
                           ),
                           const SizedBox(width: 12),
                           _Pressable(
-                            onTap: () =>
-                                _onWrong(teams[_currentTeamIndex].id),
+                            onTap: () => _onWrong(teams[_currentTeamIndex].id),
                             child: Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 20, vertical: 12),
+                                horizontal: 20,
+                                vertical: 12,
+                              ),
                               decoration: BoxDecoration(
                                 color: const Color(0xFFD94F00),
                                 borderRadius: BorderRadius.circular(50),
@@ -1125,8 +1199,8 @@ class _ResultOverlayState extends State<_ResultOverlay> {
                         teamName: widget.game.teams
                             .firstWhere(
                               (t) => t.id == widget.game.awardedTeamId,
-                              orElse: () => const TeamState(
-                                  id: 0, name: '?', score: 0),
+                              orElse: () =>
+                                  const TeamState(id: 0, name: '?', score: 0),
                             )
                             .name,
                         score: widget.game.awardedScore ?? 0,
@@ -1203,9 +1277,10 @@ class _PressableState extends State<_Pressable>
       duration: const Duration(milliseconds: 80),
       reverseDuration: const Duration(milliseconds: 120),
     );
-    _scale = Tween(begin: 1.0, end: 0.92).animate(
-      CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut),
-    );
+    _scale = Tween(
+      begin: 1.0,
+      end: 0.92,
+    ).animate(CurvedAnimation(parent: _ctrl, curve: Curves.easeInOut));
   }
 
   @override

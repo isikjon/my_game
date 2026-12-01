@@ -1,0 +1,8 @@
+[Unit]
+Description=Renew the Svoya Igra IPv4 HTTPS certificate
+After=network-online.target nginx.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/svoya-certbot/bin/certbot renew --cert-name svoya-igra-ip --quiet --deploy-hook "/usr/sbin/nginx -t && /usr/bin/systemctl reload nginx"

@@ -1,7 +1,7 @@
 name: svoya_igra
 description: "Викторина"
 publish_to: 'none'
-version: 1.2.0+8
+version: 1.4.1+13
 
 environment:
   sdk: ^3.9.2
@@ -23,19 +23,30 @@ dev_dependencies:
 flutter_launcher_icons:
   android: true
   ios: true
-  image_path: assets/branding/app_icon.png
+  image_path: assets_source/branding/app_icon.png
   remove_alpha_ios: true
   web:
     generate: true
-    image_path: assets/branding/app_icon.png
+    image_path: assets_source/branding/app_icon.png
 
 flutter:
   uses-material-design: true
 
   assets:
     - assets/images/
-    - assets/branding/app_icon.png
+    - assets/branding/app_icon.webp
     - assets/icons/play_button.svg
     - assets/icons/star-circle.svg
     - assets/icons/delete.svg
     - assets/icons/edit.svg
+
+  # Roboto (Apache 2.0, see assets_source/fonts/Roboto_LICENSE.txt), only Latin and
+  # Cyrillic glyphs. Loaded from our own server instead of fonts.gstatic.com.
+  fonts:
+    - family: Roboto
+      fonts:
+        - asset: assets/fonts/Roboto-Regular.ttf
+        - asset: assets/fonts/Roboto-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Roboto-Bold.ttf
+          weight: 700

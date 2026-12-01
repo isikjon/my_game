@@ -1,11 +1,11 @@
 {
-    "name": "Викторина",
-    "short_name": "Викторина",
+    "name": "Своя Игра",
+    "short_name": "Своя Игра",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#863C15",
     "theme_color": "#863C15",
-    "description": "Викторина — викторина для компании и друзей.",
+    "description": "Своя Игра — командная викторина для компании и друзей.",
     "orientation": "landscape",
     "prefer_related_applications": false,
     "icons": [

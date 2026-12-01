@@ -120,6 +120,42 @@ const SAMPLE_ROUNDS = [
 
 const TEAM_NAMES = ['Команда 1', 'Команда 2', 'Команда 3'];
 
+describe('Recovery and saved games', () => {
+  it('restores the current answer, ignores duplicate penalties and can replay a saved game', async () => {
+    const created = await api('POST', '/games', { name: 'Повторная игра' });
+    const code = created.data.code;
+    await api('PUT', `/games/${code}/setup`, { rounds: SAMPLE_ROUNDS });
+    const added = await api('POST', `/games/${code}/teams/bulk`, { names: ['Первая', 'Последняя'] });
+    const teamId = added.data[1].id;
+    let host = await connect(code, 'host');
+    try {
+      await emitAsync(host, 'start-game', code);
+      await emitAsync(host, 'select-question', { code, roundIdx: 0, topicIdx: 0, scoreIdx: 0 });
+      await emitAsync(host, 'reveal-answer', code);
+      await emitAsync(host, 'penalize-team', { code, teamId });
+      await emitAsync(host, 'penalize-team', { code, teamId });
+      host.disconnect();
+      host = await connect(code, 'host');
+      const restored = await emitAsync(host, 'get-state', code);
+      assert.equal(restored.liveState.phase, 'result');
+      assert.equal(restored.liveState.revealedAnswer, 'Синий кит');
+      assert.equal(restored.game.teams[1].score, -500);
+      assert.equal(restored.liveState.activeQuestion.score, 500);
+      await emitAsync(host, 'skip-question', code);
+      await emitAsync(host, 'end-game', code);
+      const saved = await api('GET', '/games');
+      assert.ok(saved.data.some(g => g.code === code));
+      await emitAsync(host, 'start-game', code);
+      const replay = await emitAsync(host, 'get-state', code);
+      assert.equal(replay.game.teams[1].score, 0);
+      assert.equal(replay.game.rounds[0].topics[0].questions[0].is_used, 0);
+      assert.equal(replay.game.status, 'playing');
+    } finally {
+      host.disconnect();
+    }
+  });
+});
+
 // ─── Setup / Teardown ────────────────────────────────────────────────────────
 
 before(async () => {
@@ -151,6 +187,34 @@ after(async () => {
 });
 
 // ─── REST API Tests ──────────────────────────────────────────────────────────
+
+describe('Saved team library', () => {
+  it('saves a team before any game is created', async () => {
+    const saved = await api('POST', '/teams', { name: 'Постоянная команда' });
+    assert.equal(saved.status, 201);
+    const listed = await api('GET', '/teams');
+    assert.ok(listed.data.some(t => t.name === 'Постоянная команда'));
+  });
+
+  it('keeps a team when its game is deleted', async () => {
+    const created = await api('POST', '/games', { name: 'Временная партия' });
+    await api('POST', `/games/${created.data.code}/teams`, { name: 'Команда на будущее' });
+    await api('DELETE', `/games/${created.data.code}`);
+    const listed = await api('GET', '/teams');
+    assert.ok(listed.data.some(t => t.name === 'Команда на будущее'));
+  });
+
+  it('deletes a saved name without deleting teams in existing games', async () => {
+    const created = await api('POST', '/games', { name: 'История команд' });
+    await api('POST', `/games/${created.data.code}/teams`, { name: 'Архивная команда' });
+    const removed = await api('DELETE', `/team-names/${encodeURIComponent('Архивная команда')}`);
+    assert.equal(removed.status, 200);
+    const listed = await api('GET', '/teams');
+    assert.ok(!listed.data.some(t => t.name === 'Архивная команда'));
+    const game = await api('GET', `/games/${created.data.code}`);
+    assert.equal(game.data.teams[0].name, 'Архивная команда');
+  });
+});
 
 describe('REST API', () => {
   let gameCode;

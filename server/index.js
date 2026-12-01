@@ -7,6 +7,7 @@ const routes = require('./routes');
 const { registerSocket, cleanup } = require('./socket');
 
 const PORT = process.env.PORT || 3000;
+const HOST = process.env.HOST || '0.0.0.0';
 
 const app = express();
 app.use(cors());
@@ -37,11 +38,10 @@ db.getDb();
 // register socket handlers
 registerSocket(io);
 
-// cleanup old games every hour
-setInterval(() => db.deleteOldGames(24), 3600_000);
+// Saved games remain available until explicitly deleted by the host.
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`Викторина API running on port ${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`Викторина API running on ${HOST}:${PORT}`);
 });
 
 // graceful shutdown

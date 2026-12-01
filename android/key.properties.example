@@ -1,0 +1,4 @@
+storeFile=svoya-igra-upload.jks
+storePassword=REPLACE_WITH_CUSTOMER_UPLOAD_KEY_PASSWORD
+keyAlias=svoya-igra-upload
+keyPassword=REPLACE_WITH_CUSTOMER_UPLOAD_KEY_PASSWORD

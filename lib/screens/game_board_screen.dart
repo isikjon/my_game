@@ -21,7 +21,7 @@ class GameBoardScreen extends StatelessWidget {
       body: Container(
         decoration: const BoxDecoration(
           image: DecorationImage(
-            image: AssetImage('assets/images/bg.png'),
+            image: AssetImage('assets/images/bg.webp'),
             fit: BoxFit.cover,
           ),
         ),
