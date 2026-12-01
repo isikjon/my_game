@@ -17,6 +17,9 @@ function getDb(dbPath) {
   _db = new Database(p);
   _db.pragma('journal_mode = WAL');
   _db.pragma('foreign_keys = ON');
+  const hadTeamCatalog = _db.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'team_catalog'",
+  ).get();
 
   _db.exec(`
     CREATE TABLE IF NOT EXISTS games (
@@ -65,6 +68,18 @@ function getDb(dbPath) {
       FOREIGN KEY (game_id) REFERENCES games(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS question_penalties (
+      question_id INTEGER NOT NULL,
+      team_id INTEGER NOT NULL,
+      PRIMARY KEY (question_id, team_id),
+      FOREIGN KEY (question_id) REFERENCES questions(id) ON DELETE CASCADE,
+      FOREIGN KEY (team_id) REFERENCES teams(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS team_catalog (
+      name TEXT PRIMARY KEY NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS templates (
       id            INTEGER PRIMARY KEY AUTOINCREMENT,
       name          TEXT NOT NULL,
@@ -72,6 +87,11 @@ function getDb(dbPath) {
       created_at    TEXT DEFAULT (datetime('now'))
     );
   `);
+
+  // Import existing names once; subsequently a deleted library entry stays deleted.
+  if (!hadTeamCatalog) {
+    _db.exec("INSERT OR IGNORE INTO team_catalog (name) SELECT DISTINCT trim(name) FROM teams WHERE trim(name) <> ''");
+  }
 
   return _db;
 }
@@ -154,8 +174,17 @@ function listGames() {
 
 function listAllTeams() {
   const db = getDb();
-  // Distinct team names to show as "templates" or "previously used"
-  return db.prepare('SELECT DISTINCT name FROM teams ORDER BY name').all();
+  return db.prepare('SELECT name FROM team_catalog ORDER BY name').all();
+}
+
+function saveTeamName(name) {
+  const value = name.trim();
+  getDb().prepare('INSERT OR IGNORE INTO team_catalog (name) VALUES (?)').run(value);
+  return { name: value };
+}
+
+function deleteTeamName(name) {
+  getDb().prepare('DELETE FROM team_catalog WHERE name = ?').run(name);
 }
 
 // ─── Bulk setup (rounds → topics → questions) ───────────────────────────────
@@ -229,10 +258,43 @@ function setupGame(gameId, rounds) {
 
 function addTeam(gameId, name) {
   const db = getDb();
-  const res = db
-    .prepare('INSERT INTO teams (game_id, name) VALUES (?, ?)')
-    .run(gameId, name);
-  return { id: Number(res.lastInsertRowid), game_id: gameId, name, score: 0 };
+  return db.transaction(() => {
+    const saved = saveTeamName(name);
+    const res = db.prepare('INSERT INTO teams (game_id, name) VALUES (?, ?)')
+      .run(gameId, saved.name);
+    return { id: Number(res.lastInsertRowid), game_id: gameId, name: saved.name, score: 0 };
+  })();
+}
+
+function resetGame(gameId) {
+  const db = getDb();
+  db.transaction(() => {
+    db.prepare(`DELETE FROM question_penalties WHERE team_id IN (
+      SELECT id FROM teams WHERE game_id = ?
+    )`).run(gameId);
+    db.prepare('UPDATE teams SET score = 0 WHERE game_id = ?').run(gameId);
+    db.prepare(`UPDATE questions SET is_used = 0 WHERE topic_id IN (
+      SELECT t.id FROM topics t JOIN rounds r ON t.round_id = r.id WHERE r.game_id = ?
+    )`).run(gameId);
+    db.prepare('UPDATE games SET current_round = 0, current_qid = NULL WHERE id = ?').run(gameId);
+  })();
+}
+
+function penalizeTeamOnce(gameId, questionId, teamId) {
+  const db = getDb();
+  return db.transaction(() => {
+    const team = db.prepare('SELECT id FROM teams WHERE id = ? AND game_id = ?')
+      .get(teamId, gameId);
+    const question = db.prepare(`SELECT q.score FROM questions q
+      JOIN topics t ON q.topic_id = t.id JOIN rounds r ON t.round_id = r.id
+      WHERE q.id = ? AND r.game_id = ?`).get(questionId, gameId);
+    if (!team || !question) return null;
+    const inserted = db.prepare(
+      'INSERT OR IGNORE INTO question_penalties (question_id, team_id) VALUES (?, ?)',
+    ).run(questionId, teamId);
+    if (inserted.changes) updateTeamScore(teamId, -question.score);
+    return getTeams(gameId);
+  })();
 }
 
 function removeTeam(teamId) {
@@ -359,6 +421,10 @@ module.exports = {
   getGameById,
   listGames,
   listAllTeams,
+  saveTeamName,
+  deleteTeamName,
+  resetGame,
+  penalizeTeamOnce,
   setupGame,
   addTeam,
   removeTeam,

@@ -35,7 +35,7 @@ class ViktorinaApp extends StatelessWidget {
       onTap: () => FocusManager.instance.primaryFocus?.unfocus(),
       child: MaterialApp(
         debugShowCheckedModeBanner: false,
-        title: 'Викторина',
+        title: 'Своя Игра',
         theme: ThemeData(
           fontFamily: '.SF Pro Display',
           fontFamilyFallback: const [
@@ -77,7 +77,9 @@ class _AppHomeState extends ConsumerState<_AppHome> {
       return;
     }
 
-    debugPrint('[SessionRestore] screen=${session.screen}, code=${session.gameCode}');
+    debugPrint(
+      '[SessionRestore] screen=${session.screen}, code=${session.gameCode}',
+    );
 
     try {
       switch (session.screen) {
@@ -241,7 +243,9 @@ class _AppHomeState extends ConsumerState<_AppHome> {
       final result = await api.fetchGame(code);
 
       if (result.status == 'finished' || result.status == 'setup') {
-        debugPrint('[SessionRestore] Game status=${result.status}, going to host setup');
+        debugPrint(
+          '[SessionRestore] Game status=${result.status}, going to host setup',
+        );
         await _restoreHostSetup();
         return;
       }
@@ -256,6 +260,7 @@ class _AppHomeState extends ConsumerState<_AppHome> {
       socket.whenConnected(
         () {
           void ackHandler(Map<String, dynamic> ack) {
+            if (completer.isCompleted) return;
             if (ack['error'] != null) {
               completer.complete(null);
             } else {
@@ -284,51 +289,11 @@ class _AppHomeState extends ConsumerState<_AppHome> {
         return;
       }
 
-      GamePhase phase = GamePhase.board;
-      ActiveQuestion? activeQuestion;
-      String? revealedAnswer;
-      int timerSeconds = 0;
-      bool catRevealed = false;
-
-      final liveState = ack['liveState'] as Map?;
-      if (liveState != null) {
-        final serverPhase = liveState['phase'] as String?;
-        if (serverPhase == 'question' || serverPhase == 'result') {
-          final aq = liveState['activeQuestion'] as Map?;
-          if (aq != null) {
-            activeQuestion = ActiveQuestion(
-              questionId: (aq['questionId'] as num).toInt(),
-              questionText: aq['questionText'] as String,
-              score: (aq['score'] as num).toInt(),
-              type: aq['type'] as String? ?? 'normal',
-              roundIdx: (aq['roundIdx'] as num).toInt(),
-              topicIdx: (aq['topicIdx'] as num).toInt(),
-              scoreIdx: (aq['scoreIdx'] as num).toInt(),
-            );
-            timerSeconds = (aq['timerSeconds'] as num?)?.toInt() ?? 0;
-          }
-          if (serverPhase == 'question') {
-            phase = GamePhase.question;
-          } else {
-            phase = GamePhase.result;
-            revealedAnswer = liveState['revealedAnswer'] as String?;
-          }
-        }
-        catRevealed = liveState['catRevealed'] == true;
-      }
-
-      final initialState = GameState(
-        phase: phase,
+      final initialState = GameState.fromServerSnapshot(
         gameCode: code,
         role: session.isHost ? PlayerRole.host : PlayerRole.player,
-        teams: result.teams,
-        rounds: result.rounds,
-        currentRound: result.currentRound,
-        activeQuestion: activeQuestion,
-        timerSeconds: timerSeconds,
-        revealedAnswer: revealedAnswer,
-        usedQuestionIds: result.usedQuestionIds,
-        catRevealed: catRevealed,
+        game: ack['game'] as Map,
+        liveState: ack['liveState'] as Map?,
       );
 
       if (!mounted) return;
@@ -361,7 +326,7 @@ class _AppHomeState extends ConsumerState<_AppHome> {
         body: Container(
           decoration: const BoxDecoration(
             image: DecorationImage(
-              image: AssetImage('assets/images/bg.png'),
+              image: AssetImage('assets/images/bg.webp'),
               fit: BoxFit.cover,
             ),
           ),

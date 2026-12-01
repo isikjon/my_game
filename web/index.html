@@ -17,22 +17,41 @@
   <base href="$FLUTTER_BASE_HREF">
 
   <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta content="IE=Edge" http-equiv="X-UA-Compatible">
-  <meta name="description" content="Викторина — викторина для компании и друзей.">
+  <meta name="description" content="Своя Игра — командная викторина для компании и друзей.">
+  <meta name="theme-color" content="#863C15">
 
   <!-- iOS meta tags & icons -->
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
-  <meta name="apple-mobile-web-app-title" content="Викторина">
+  <meta name="apple-mobile-web-app-title" content="Своя Игра">
   <link rel="apple-touch-icon" href="icons/Icon-192.png">
 
   <!-- Favicon -->
   <link rel="icon" type="image/png" href="favicon.png"/>
 
-  <title>Викторина</title>
+  <title>Своя Игра</title>
   <link rel="manifest" href="manifest.json">
-  <link href="https://fonts.cdnfonts.com/css/sf-pro-display" rel="stylesheet">
   <style>
+    #boot-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 24px;
+      background: #863C15;
+      color: #fff;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      text-align: center;
+    }
+    #boot-splash.hidden { display: none; }
+    #boot-splash .boot-title { font-size: 26px; font-weight: 700; }
+    #boot-splash .boot-text { font-size: 15px; max-width: 320px; opacity: 0.9; }
     @media screen and (orientation: portrait) {
       html {
         transform: rotate(-90deg);
@@ -48,6 +67,25 @@
   </style>
 </head>
 <body>
+  <div id="boot-splash">
+    <div class="boot-title">Своя Игра</div>
+    <div class="boot-text" id="boot-text">Загружаем игру…</div>
+  </div>
   <script src="flutter_bootstrap.js" async></script>
+  <script>
+    // Show progress until Flutter draws its first frame, so a slow connection
+    // never looks like a blank page.
+    (function () {
+      var splash = document.getElementById('boot-splash');
+      var text = document.getElementById('boot-text');
+      var slowHint = setTimeout(function () {
+        text.textContent = 'Загрузка идёт дольше обычного. Проверьте соединение, обновите страницу или откройте её в другом браузере.';
+      }, 20000);
+      window.addEventListener('flutter-first-frame', function () {
+        clearTimeout(slowHint);
+        splash.classList.add('hidden');
+      });
+    })();
+  </script>
 </body>
 </html>

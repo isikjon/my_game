@@ -127,7 +127,7 @@ class _QuestionTypeDialog extends StatelessWidget {
                 children: [
                   Expanded(
                     child: _TypeCard(
-                      imagePath: 'assets/images/q_normal.png',
+                      imagePath: 'assets/images/q_normal.webp',
                       label: 'Обычный',
                       onTap: () =>
                           Navigator.pop(context, QuestionType.normal),
@@ -136,7 +136,7 @@ class _QuestionTypeDialog extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: _TypeCard(
-                      imagePath: 'assets/images/q_bonus.png',
+                      imagePath: 'assets/images/q_bonus.webp',
                       label: 'Бонус',
                       onTap: () =>
                           Navigator.pop(context, QuestionType.bonus),
@@ -145,7 +145,7 @@ class _QuestionTypeDialog extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: _TypeCard(
-                      imagePath: 'assets/images/q_cat.png',
+                      imagePath: 'assets/images/q_cat.webp',
                       label: 'Кот в мешке',
                       onTap: () =>
                           Navigator.pop(context, QuestionType.cat),

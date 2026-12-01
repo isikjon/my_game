@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -9,9 +10,20 @@ import 'socket_service.dart';
 class GameNotifier extends StateNotifier<GameState> {
   GameNotifier(this._socket, GameState initialState) : super(initialState) {
     _subscribeAll();
+    _restoreSubscription = _socket.restoredStateStream.listen((snapshot) {
+      final game = snapshot['game'];
+      if (game is! Map) return;
+      state = GameState.fromServerSnapshot(
+        gameCode: state.gameCode,
+        role: state.role,
+        game: game,
+        liveState: snapshot['liveState'] as Map?,
+      );
+    });
   }
 
   final SocketService _socket;
+  StreamSubscription<Map<String, dynamic>>? _restoreSubscription;
 
   // ─── Subscribe to all server events ──────────────────────────────────────
 
@@ -32,18 +44,19 @@ class GameNotifier extends StateNotifier<GameState> {
 
   @override
   void dispose() {
-    _socket.off('game-started');
-    _socket.off('question-selected');
-    _socket.off('timer-tick');
-    _socket.off('timer-ended');
-    _socket.off('answer-revealed');
-    _socket.off('score-updated');
-    _socket.off('question-skipped');
-    _socket.off('round-changed');
-    _socket.off('game-ended');
-    _socket.off('host-disconnected');
-    _socket.off('cat-question-revealed');
-    _socket.off('team-penalized');
+    _restoreSubscription?.cancel();
+    _socket.off('game-started', _onGameStarted);
+    _socket.off('question-selected', _onQuestionSelected);
+    _socket.off('timer-tick', _onTimerTick);
+    _socket.off('timer-ended', _onTimerEnded);
+    _socket.off('answer-revealed', _onAnswerRevealed);
+    _socket.off('score-updated', _onScoreUpdated);
+    _socket.off('question-skipped', _onQuestionSkipped);
+    _socket.off('round-changed', _onRoundChanged);
+    _socket.off('game-ended', _onGameEnded);
+    _socket.off('host-disconnected', _onHostDisconnected);
+    _socket.off('cat-question-revealed', _onCatQuestionRevealed);
+    _socket.off('team-penalized', _onTeamPenalized);
     super.dispose();
   }
 
@@ -52,16 +65,16 @@ class GameNotifier extends StateNotifier<GameState> {
   void _onGameStarted(dynamic data) {
     debugPrint('[DEBUG] GameNotifier: _onGameStarted received');
     if (data is! Map) {
-      debugPrint('[DEBUG] GameNotifier: _onGameStarted ERROR - data is not a Map');
+      debugPrint(
+        '[DEBUG] GameNotifier: _onGameStarted ERROR - data is not a Map',
+      );
       return;
     }
-    final rounds = parseRoundsFromServerJson(
-      (data['rounds'] as List?) ?? [],
+    final rounds = parseRoundsFromServerJson((data['rounds'] as List?) ?? []);
+    final teams = parseTeamsFromServerJson((data['teams'] as List?) ?? []);
+    debugPrint(
+      '[DEBUG] GameNotifier: _onGameStarted parsed rounds=${rounds.length}, teams=${teams.length}',
     );
-    final teams = parseTeamsFromServerJson(
-      (data['teams'] as List?) ?? [],
-    );
-    debugPrint('[DEBUG] GameNotifier: _onGameStarted parsed rounds=${rounds.length}, teams=${teams.length}');
     state = state.copyWith(
       phase: GamePhase.board,
       rounds: rounds.isEmpty ? state.rounds : rounds,
@@ -116,12 +129,15 @@ class GameNotifier extends StateNotifier<GameState> {
     if (data is! Map) return;
     final rawTeams = (data['teams'] as List?) ?? [];
     final teams = parseTeamsFromServerJson(rawTeams);
-    final awardedTeamId =
-        data['awardedTeamId'] != null ? (data['awardedTeamId'] as num).toInt() : null;
-    final awardedScore =
-        data['awardedScore'] != null ? (data['awardedScore'] as num).toInt() : null;
-    final questionId =
-        data['questionId'] != null ? (data['questionId'] as num).toInt() : null;
+    final awardedTeamId = data['awardedTeamId'] != null
+        ? (data['awardedTeamId'] as num).toInt()
+        : null;
+    final awardedScore = data['awardedScore'] != null
+        ? (data['awardedScore'] as num).toInt()
+        : null;
+    final questionId = data['questionId'] != null
+        ? (data['questionId'] as num).toInt()
+        : null;
 
     final newUsed = {...state.usedQuestionIds};
     if (questionId != null) newUsed.add(questionId);
@@ -160,7 +176,9 @@ class GameNotifier extends StateNotifier<GameState> {
     List<LiveRoundState> rounds = state.rounds;
     List<TeamState> teams = state.teams;
     if (updatedGame is Map) {
-      final r = parseRoundsFromServerJson((updatedGame['rounds'] as List?) ?? []);
+      final r = parseRoundsFromServerJson(
+        (updatedGame['rounds'] as List?) ?? [],
+      );
       final t = parseTeamsFromServerJson((updatedGame['teams'] as List?) ?? []);
       if (r.isNotEmpty) rounds = r;
       if (t.isNotEmpty) teams = t;
@@ -191,10 +209,7 @@ class GameNotifier extends StateNotifier<GameState> {
     final timerSeconds = data is Map
         ? (data['timerSeconds'] as num?)?.toInt() ?? 60
         : 60;
-    state = state.copyWith(
-      catRevealed: true,
-      timerSeconds: timerSeconds,
-    );
+    state = state.copyWith(catRevealed: true, timerSeconds: timerSeconds);
   }
 
   void _onTeamPenalized(dynamic data) {

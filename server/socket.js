@@ -72,11 +72,14 @@ function registerSocket(io) {
       const game = db.getGameByCode(code);
       if (!game) return ack?.({ error: 'Game not found' });
 
+      db.resetGame(game.id);
       db.setGameStatus(game.id, 'playing');
       db.setCurrentRound(game.id, 0);
 
       const live = liveGames.get(code);
       if (live) {
+        if (live.interval) clearInterval(live.interval);
+        live.interval = null;
         live.phase = 'board';
         live.questionId = null;
         live.roundIdx = undefined;
@@ -218,9 +221,8 @@ function registerSocket(io) {
       const question = db.getQuestionById(qid);
       if (!question) return ack?.({ error: 'Question not found' });
 
-      db.updateTeamScore(teamId, -question.score);
-
-      const teams = db.getTeams(game.id);
+      const teams = db.penalizeTeamOnce(game.id, qid, teamId);
+      if (!teams) return ack?.({ error: 'Team does not belong to this game' });
       io.to(code).emit('team-penalized', {
         teamId,
         penaltyScore: question.score,
@@ -368,7 +370,7 @@ function registerSocket(io) {
     socket.on('get-state', (code, ack) => {
       const game = db.getGameByCode(code);
       if (!game) return ack?.({ error: 'Game not found' });
-      ack?.({ ok: true, game });
+      ack?.({ ok: true, game, liveState: buildLiveStateAck(code) });
     });
   });
 }

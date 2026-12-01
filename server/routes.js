@@ -37,6 +37,27 @@ router.get('/teams', (req, res) => {
   }
 });
 
+router.post('/teams', (req, res) => {
+  const name = req.body?.name;
+  if (typeof name !== 'string' || !name.trim() || name.trim().length > 255) {
+    return res.status(400).json({ error: 'Team name must contain 1 to 255 characters' });
+  }
+  try {
+    res.status(201).json(db.saveTeamName(name));
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/team-names/:name', (req, res) => {
+  try {
+    db.deleteTeamName(req.params.name);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // ─── GET /api/games/:code — full game state ──────────────────────────────────
 
 router.get('/games/:code', (req, res) => {

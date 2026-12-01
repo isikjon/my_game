@@ -19,15 +19,15 @@ class GameApiService {
   /// POST /api/games — возвращает `code` для дальнейшего PUT setup.
   Future<String> createGame(String name) async {
     final uri = ServerConfig.uri('/api/games');
-    final resp = await _client.post(
-      uri,
-      headers: {'Content-Type': 'application/json; charset=utf-8'},
-      body: jsonEncode({'name': name}),
-    );
+    final resp = await _client
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json; charset=utf-8'},
+          body: jsonEncode({'name': name}),
+        )
+        .timeout(const Duration(seconds: 10));
     if (resp.statusCode != 201) {
-      throw GameApiException(
-        'Создание игры: ${resp.statusCode} ${resp.body}',
-      );
+      throw GameApiException('Создание игры: ${resp.statusCode} ${resp.body}');
     }
     final map = jsonDecode(resp.body) as Map<String, dynamic>;
     final code = map['code']?.toString();
@@ -37,73 +37,70 @@ class GameApiService {
     return code;
   }
 
-  /// GET /api/games — список всех существующих игр.
+  /// Lists saved games and reports unavailable servers instead of empty data.
   Future<List<Map<String, dynamic>>> listGames() async {
-    final uri = ServerConfig.uri('/api/games');
-    debugPrint('[DEBUG] listGames: Requesting $uri');
-    try {
-      final resp = await _client.get(uri);
-      debugPrint('[DEBUG] listGames: Response status=${resp.statusCode}');
-      debugPrint('[DEBUG] listGames: Response body=${resp.body}');
-      
-      if (resp.statusCode != 200) {
-        debugPrint('[DEBUG] listGames: ERROR - non-200 status');
-        return [];
-      }
-      final decoded = jsonDecode(resp.body);
-      debugPrint('[DEBUG] listGames: Decoded type=${decoded.runtimeType}');
-      
-      if (decoded is List) {
-        return List<Map<String, dynamic>>.from(decoded);
-      }
-      debugPrint('[DEBUG] listGames: ERROR - decoded is not a List');
-      return [];
-    } catch (e, st) {
-      debugPrint('[DEBUG] listGames: EXCEPTION=$e');
-      debugPrint('[DEBUG] listGames: STACKTRACE=$st');
-      return [];
+    final response = await _client
+        .get(ServerConfig.uri('/api/games'))
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw GameApiException('Не удалось загрузить игры');
     }
+    return List<Map<String, dynamic>>.from(jsonDecode(response.body) as List);
   }
 
-  /// GET /api/teams — список всех уникальных команд.
   Future<List<String>> listTeams() async {
-    final uri = ServerConfig.uri('/api/teams');
-    debugPrint('[DEBUG] listTeams: Requesting $uri');
-    try {
-      final resp = await _client.get(uri);
-      debugPrint('[DEBUG] listTeams: Response status=${resp.statusCode}');
-      debugPrint('[DEBUG] listTeams: Response body=${resp.body}');
-
-      if (resp.statusCode != 200) {
-        debugPrint('[DEBUG] listTeams: ERROR - non-200 status');
-        return [];
-      }
-      final decoded = jsonDecode(resp.body);
-      debugPrint('[DEBUG] listTeams: Decoded type=${decoded.runtimeType}');
-
-      if (decoded is List) {
-        return decoded.map((t) {
-          if (t is Map && t.containsKey('name')) {
-            return t['name'].toString();
-          }
-          return t.toString();
-        }).toList();
-      }
-      debugPrint('[DEBUG] listTeams: ERROR - decoded is not a List');
-      return [];
-    } catch (e, st) {
-      debugPrint('[DEBUG] listTeams: EXCEPTION=$e');
-      debugPrint('[DEBUG] listTeams: STACKTRACE=$st');
-      return [];
+    final response = await _client
+        .get(ServerConfig.uri('/api/teams'))
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw GameApiException('Не удалось загрузить команды');
     }
+    return (jsonDecode(response.body) as List)
+        .map((team) => (team as Map)['name'] as String)
+        .toList();
   }
 
   /// GET /api/games/:code/teams — список команд конкретной игры.
+  Future<void> saveTeamName(String name) async {
+    final response = await _client
+        .post(
+          ServerConfig.uri('/api/teams'),
+          headers: {'Content-Type': 'application/json; charset=utf-8'},
+          body: jsonEncode({'name': name}),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 201) {
+      throw GameApiException('Не удалось сохранить команду');
+    }
+  }
+
+  Future<void> deleteTeamName(String name) async {
+    final response = await _client
+        .delete(
+          ServerConfig.uri('/api/team-names/${Uri.encodeComponent(name)}'),
+        )
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw GameApiException('Не удалось удалить команду');
+    }
+  }
+
+  Future<void> removeTeam(int id) async {
+    final response = await _client
+        .delete(ServerConfig.uri('/api/teams/$id'))
+        .timeout(const Duration(seconds: 10));
+    if (response.statusCode != 200) {
+      throw GameApiException('Не удалось изменить состав команд');
+    }
+  }
+
   Future<List<TeamState>> listTeamsForGame(String code) async {
     final uri = ServerConfig.uri('/api/games/$code/teams');
-    final resp = await _client.get(uri);
+    final resp = await _client.get(uri).timeout(const Duration(seconds: 10));
     if (resp.statusCode != 200) {
-      throw GameApiException('Ошибка получения команд игры: ${resp.statusCode}');
+      throw GameApiException(
+        'Ошибка получения команд игры: ${resp.statusCode}',
+      );
     }
     final list = jsonDecode(resp.body) as List;
     return list
@@ -114,14 +111,14 @@ class GameApiService {
   /// PUT /api/games/:code/setup — то же дерево, что видит SQLite (включая `topics[].name`).
   Future<void> uploadSetup(String code, GameModel game) async {
     final uri = ServerConfig.uri('/api/games/$code/setup');
-    final body = jsonEncode({
-      'rounds': gameModelToRoundsJson(game),
-    });
-    final resp = await _client.put(
-      uri,
-      headers: {'Content-Type': 'application/json; charset=utf-8'},
-      body: body,
-    );
+    final body = jsonEncode({'rounds': gameModelToRoundsJson(game)});
+    final resp = await _client
+        .put(
+          uri,
+          headers: {'Content-Type': 'application/json; charset=utf-8'},
+          body: body,
+        )
+        .timeout(const Duration(seconds: 15));
     if (resp.statusCode != 200) {
       throw GameApiException(
         'Загрузка схемы игры: ${resp.statusCode} ${resp.body}',
@@ -132,17 +129,26 @@ class GameApiService {
   /// DELETE /api/games/:code — удаление игры.
   Future<void> deleteGame(String code) async {
     final uri = ServerConfig.uri('/api/games/$code');
-    final resp = await _client.delete(uri);
+    final resp = await _client.delete(uri).timeout(const Duration(seconds: 10));
     if (resp.statusCode != 200) {
       throw GameApiException('Ошибка удаления игры: ${resp.statusCode}');
     }
   }
 
   /// GET /api/games/:code — загружает игру с сервера и возвращает GameModel + список команд.
-  Future<({GameModel game, List<TeamState> teams, List<LiveRoundState> rounds, Set<int> usedQuestionIds, String status, int currentRound})> fetchGame(String code) async {
+  Future<
+    ({
+      GameModel game,
+      List<TeamState> teams,
+      List<LiveRoundState> rounds,
+      Set<int> usedQuestionIds,
+      String status,
+      int currentRound,
+    })
+  >
+  fetchGame(String code) async {
     final uri = ServerConfig.uri('/api/games/$code');
-    final resp =
-        await _client.get(uri).timeout(const Duration(seconds: 10));
+    final resp = await _client.get(uri).timeout(const Duration(seconds: 10));
     if (resp.statusCode == 404) {
       throw GameApiException('Игра с кодом «$code» не найдена');
     }
@@ -153,8 +159,15 @@ class GameApiService {
     return _parseServerGame(json);
   }
 
-  static ({GameModel game, List<TeamState> teams, List<LiveRoundState> rounds, Set<int> usedQuestionIds, String status, int currentRound})
-      _parseServerGame(Map<String, dynamic> json) {
+  static ({
+    GameModel game,
+    List<TeamState> teams,
+    List<LiveRoundState> rounds,
+    Set<int> usedQuestionIds,
+    String status,
+    int currentRound,
+  })
+  _parseServerGame(Map<String, dynamic> json) {
     final rawRounds = (json['rounds'] as List?) ?? [];
     final usedQids = <int>{};
 
@@ -220,11 +233,13 @@ class GameApiService {
   /// POST /api/games/:code/teams/bulk — сохраняет список команд на сервере.
   Future<void> addTeamsBulk(String code, List<String> names) async {
     final uri = ServerConfig.uri('/api/games/$code/teams/bulk');
-    final resp = await _client.post(
-      uri,
-      headers: {'Content-Type': 'application/json; charset=utf-8'},
-      body: jsonEncode({'names': names}),
-    );
+    final resp = await _client
+        .post(
+          uri,
+          headers: {'Content-Type': 'application/json; charset=utf-8'},
+          body: jsonEncode({'names': names}),
+        )
+        .timeout(const Duration(seconds: 10));
     if (resp.statusCode != 201) {
       throw GameApiException(
         'Сохранение команд: ${resp.statusCode} ${resp.body}',
@@ -264,10 +279,7 @@ class GameApiService {
               'answer': q.answer,
             });
           }
-          return <String, dynamic>{
-            'name': topic.name,
-            'questions': questions,
-          };
+          return <String, dynamic>{'name': topic.name, 'questions': questions};
         }).toList(),
       };
     }).toList();

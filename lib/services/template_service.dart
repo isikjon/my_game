@@ -157,7 +157,7 @@ class TemplateService {
           'name': template.name,
           'data': template.toDataJson(),
         }),
-      );
+      ).timeout(const Duration(seconds: 15));
       return resp.statusCode == 201;
     } catch (e) {
       debugPrint('[TemplateService] save error: $e');

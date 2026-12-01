@@ -124,7 +124,7 @@ class _ScoreAssignmentDialogState extends State<_ScoreAssignmentDialog> {
                               ),
                               child: Center(
                                 child: Image.asset(
-                                  'assets/images/users.png',
+                                  'assets/images/users.webp',
                                   width: 64,
                                   height: 64,
                                   color: isSelected ? Colors.white : null,

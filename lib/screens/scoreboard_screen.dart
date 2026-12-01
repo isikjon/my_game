@@ -97,7 +97,7 @@ class _ScoreboardScreenState extends State<ScoreboardScreen>
       body: Container(
         decoration: const BoxDecoration(
           image: DecorationImage(
-            image: AssetImage('assets/images/bg.png'),
+            image: AssetImage('assets/images/bg.webp'),
             fit: BoxFit.cover,
           ),
         ),
@@ -269,7 +269,7 @@ class _ScoreboardScreenState extends State<ScoreboardScreen>
           ),
           child: Center(
             child: Image.asset(
-              'assets/images/users.png',
+              'assets/images/users.webp',
               width: 100,
               height: 100,
             ),
@@ -281,7 +281,7 @@ class _ScoreboardScreenState extends State<ScoreboardScreen>
             child: ScaleTransition(
               scale: _crownAnim,
               child: Image.asset(
-                'assets/images/crown.png',
+                'assets/images/crown.webp',
                 width: 70,
                 height: 70,
               ),

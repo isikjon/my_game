@@ -45,3 +45,14 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# Android release signing material
+/android/key.properties
+/android/*.jks
+/android/*.keystore
+
+# Runtime server data and installed dependencies
+/server/node_modules/
+/server/data/*.db
+/server/data/*.db-shm
+/server/data/*.db-wal
+

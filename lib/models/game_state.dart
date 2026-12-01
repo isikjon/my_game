@@ -17,16 +17,16 @@ class TeamState {
   const TeamState({required this.id, required this.name, required this.score});
 
   TeamState copyWith({int? id, String? name, int? score}) => TeamState(
-        id: id ?? this.id,
-        name: name ?? this.name,
-        score: score ?? this.score,
-      );
+    id: id ?? this.id,
+    name: name ?? this.name,
+    score: score ?? this.score,
+  );
 
   factory TeamState.fromJson(Map<String, dynamic> j) => TeamState(
-        id: (j['id'] as num).toInt(),
-        name: j['name'] as String,
-        score: (j['score'] as num?)?.toInt() ?? 0,
-      );
+    id: (j['id'] as num).toInt(),
+    name: j['name'] as String,
+    score: (j['score'] as num?)?.toInt() ?? 0,
+  );
 }
 
 class ActiveQuestion {
@@ -53,7 +53,8 @@ class ActiveQuestion {
 
 class LiveTopicState {
   final String name;
-  final List<int?> questionIds; // map to scoreOrder [500, 1000, 1500, 2000, 2500]
+  final List<int?>
+  questionIds; // map to scoreOrder [500, 1000, 1500, 2000, 2500]
 
   const LiveTopicState({required this.name, required this.questionIds});
 }
@@ -109,17 +110,77 @@ class GameState {
     required PlayerRole role,
     required List<TeamState> teams,
     required List<LiveRoundState> rounds,
-  }) =>
-      GameState(
-        phase: GamePhase.lobby,
-        gameCode: gameCode,
-        role: role,
-        teams: teams,
-        rounds: rounds,
-        currentRound: 0,
-        timerSeconds: 0,
-        usedQuestionIds: const {},
+  }) => GameState(
+    phase: GamePhase.lobby,
+    gameCode: gameCode,
+    role: role,
+    teams: teams,
+    rounds: rounds,
+    currentRound: 0,
+    timerSeconds: 0,
+    usedQuestionIds: const {},
+  );
+
+  /// Rebuild from an authoritative room snapshot after reconnecting.
+  factory GameState.fromServerSnapshot({
+    required String gameCode,
+    required PlayerRole role,
+    required Map game,
+    Map? liveState,
+  }) {
+    final rawRounds = (game['rounds'] as List?) ?? [];
+    final used = <int>{};
+    for (final round in rawRounds) {
+      for (final topic in (round['topics'] as List?) ?? []) {
+        for (final question in (topic['questions'] as List?) ?? []) {
+          if (question['is_used'] == 1 || question['is_used'] == true) {
+            used.add((question['id'] as num).toInt());
+          }
+        }
+      }
+    }
+    var phase = game['status'] == 'finished'
+        ? GamePhase.gameOver
+        : game['status'] == 'setup'
+        ? GamePhase.lobby
+        : GamePhase.board;
+    ActiveQuestion? active;
+    final rawQuestion = liveState?['activeQuestion'];
+    if (phase != GamePhase.gameOver &&
+        rawQuestion is Map &&
+        (liveState?['phase'] == 'question' ||
+            liveState?['phase'] == 'result')) {
+      active = ActiveQuestion(
+        questionId: (rawQuestion['questionId'] as num).toInt(),
+        questionText: rawQuestion['questionText'] as String,
+        score: (rawQuestion['score'] as num).toInt(),
+        type: rawQuestion['type'] as String? ?? 'normal',
+        roundIdx: (rawQuestion['roundIdx'] as num).toInt(),
+        topicIdx: (rawQuestion['topicIdx'] as num).toInt(),
+        scoreIdx: (rawQuestion['scoreIdx'] as num).toInt(),
       );
+      phase = liveState?['phase'] == 'result'
+          ? GamePhase.result
+          : GamePhase.question;
+    }
+    return GameState(
+      phase: phase,
+      gameCode: gameCode,
+      role: role,
+      teams: parseTeamsFromServerJson((game['teams'] as List?) ?? []),
+      rounds: parseRoundsFromServerJson(rawRounds),
+      currentRound: (game['current_round'] as num?)?.toInt() ?? 0,
+      activeQuestion: active,
+      timerSeconds: active == null
+          ? 0
+          : (rawQuestion['timerSeconds'] as num?)?.toInt() ?? 0,
+      revealedAnswer: phase == GamePhase.result
+          ? (liveState?['revealedAnswer'] as String?)
+          : null,
+      usedQuestionIds: used,
+      catRevealed: liveState?['catRevealed'] == true,
+    );
+  }
 
   GameState copyWith({
     GamePhase? phase,
@@ -135,36 +196,34 @@ class GameState {
     Object? awardedTeamId = _sentinel,
     Object? awardedScore = _sentinel,
     bool? catRevealed,
-  }) =>
-      GameState(
-        phase: phase ?? this.phase,
-        gameCode: gameCode ?? this.gameCode,
-        role: role ?? this.role,
-        teams: teams ?? this.teams,
-        rounds: rounds ?? this.rounds,
-        currentRound: currentRound ?? this.currentRound,
-        activeQuestion: activeQuestion == _sentinel
-            ? this.activeQuestion
-            : activeQuestion as ActiveQuestion?,
-        timerSeconds: timerSeconds ?? this.timerSeconds,
-        revealedAnswer: revealedAnswer == _sentinel
-            ? this.revealedAnswer
-            : revealedAnswer as String?,
-        usedQuestionIds: usedQuestionIds ?? this.usedQuestionIds,
-        awardedTeamId: awardedTeamId == _sentinel
-            ? this.awardedTeamId
-            : awardedTeamId as int?,
-        awardedScore: awardedScore == _sentinel
-            ? this.awardedScore
-            : awardedScore as int?,
-        catRevealed: catRevealed ?? this.catRevealed,
-      );
+  }) => GameState(
+    phase: phase ?? this.phase,
+    gameCode: gameCode ?? this.gameCode,
+    role: role ?? this.role,
+    teams: teams ?? this.teams,
+    rounds: rounds ?? this.rounds,
+    currentRound: currentRound ?? this.currentRound,
+    activeQuestion: activeQuestion == _sentinel
+        ? this.activeQuestion
+        : activeQuestion as ActiveQuestion?,
+    timerSeconds: timerSeconds ?? this.timerSeconds,
+    revealedAnswer: revealedAnswer == _sentinel
+        ? this.revealedAnswer
+        : revealedAnswer as String?,
+    usedQuestionIds: usedQuestionIds ?? this.usedQuestionIds,
+    awardedTeamId: awardedTeamId == _sentinel
+        ? this.awardedTeamId
+        : awardedTeamId as int?,
+    awardedScore: awardedScore == _sentinel
+        ? this.awardedScore
+        : awardedScore as int?,
+    catRevealed: catRevealed ?? this.catRevealed,
+  );
 
   bool get isHost => role == PlayerRole.host;
 
   /// Scores map — convenience helper for display.
-  Map<String, int> get scoreMap =>
-      {for (final t in teams) t.name: t.score};
+  Map<String, int> get scoreMap => {for (final t in teams) t.name: t.score};
 }
 
 // Sentinel for nullable copyWith fields.
@@ -184,10 +243,7 @@ List<LiveRoundState> parseRoundsFromServerJson(List<dynamic> rawRounds) {
         final idx = scoreOrder.indexOf(score);
         if (idx >= 0) qids[idx] = (q['id'] as num).toInt();
       }
-      return LiveTopicState(
-        name: t['name'] as String,
-        questionIds: qids,
-      );
+      return LiveTopicState(name: t['name'] as String, questionIds: qids);
     }).toList();
     return LiveRoundState(
       name: r['name'] as String,
@@ -198,5 +254,7 @@ List<LiveRoundState> parseRoundsFromServerJson(List<dynamic> rawRounds) {
 }
 
 List<TeamState> parseTeamsFromServerJson(List<dynamic> rawTeams) {
-  return rawTeams.map((t) => TeamState.fromJson(t as Map<String, dynamic>)).toList();
+  return rawTeams
+      .map((t) => TeamState.fromJson(t as Map<String, dynamic>))
+      .toList();
 }
